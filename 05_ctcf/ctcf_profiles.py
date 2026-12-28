@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Figure S1: cfDNA coverage around CTCF motifs in feathers (A) and snakeskin (B).
+"""Figure S2: cfDNA coverage around CTCF motifs in feathers (A) and snakeskin (B).
 
 Sites are FIMO hits for JASPAR MA0139.1 with p < 1e-6 (run_fimo.sh), centred on the
 motif midpoint. For each library, per-base read depth (pysam count_coverage) is averaged

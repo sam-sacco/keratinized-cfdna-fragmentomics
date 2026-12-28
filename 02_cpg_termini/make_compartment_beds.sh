@@ -15,13 +15,10 @@ zcat galGal6.cpgIslandExt.txt.gz | cut -f2-4 > chicken_islands.bed
 bedtools intersect -u -a chicken.whole_genome.bed -b chicken_cr1.bed > chicken.CR1.bed
 bedtools intersect -u -a chicken.whole_genome.bed -b chicken_islands.bed > chicken.CpG_island.bed
 
-# snake: windows are clipped to the CR1 / island boundaries (bedtools default). The
-# island intersection was made with windows one base to the right and then shifted
-# back, which is the same as intersecting with islands moved one base to the left.
+# snake: same rule
 python "$here/make_cpg_windows.py" thaSir1.fna > snake.whole_genome.bed
 awk -v OFS='\t' '$11 == "LINE/CR1" {print $5, $6 - 1, $7}' thaSir.genome.fa.out > snake_cr1.bed
-zcat thaSir1.cpgIslandExt.txt.gz |
-    awk -v OFS='\t' '{sub(/v/, ".", $2); s = $3 - 1; print $2, (s < 0 ? 0 : s), $4 - 1}' \
+zcat thaSir1.cpgIslandExt.txt.gz | awk -v OFS='\t' '{sub(/v/, ".", $2); print $2, $3, $4}' \
     > snake_islands.bed
-bedtools intersect -a snake.whole_genome.bed -b snake_cr1.bed > snake.CR1.bed
-bedtools intersect -a snake.whole_genome.bed -b snake_islands.bed > snake.CpG_island.bed
+bedtools intersect -u -a snake.whole_genome.bed -b snake_cr1.bed > snake.CR1.bed
+bedtools intersect -u -a snake.whole_genome.bed -b snake_islands.bed > snake.CpG_island.bed

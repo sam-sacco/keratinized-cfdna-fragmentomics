@@ -11,8 +11,10 @@ Outputs (in --out-dir):
   gsea_{profile}.tsv                 all tested terms
   gsea_{profile}_significant.tsv     FDR < 0.05 terms (Table S4 = down)
   gsea_dotplot.{png,pdf}             Figure 3
-  supp_nes_correlation.{png,pdf}     Figure S3
-  supp_term_venn.{png,pdf}           Figure S4
+  supp_nes_correlation.{png,pdf}     Figure S5
+  supp_term_venn.{png,pdf}           Figure S6
+  promoter_counts.tsv                midpoints per gene and library
+  gsea_weighting.tsv, supp_gsea_weighting.{png,pdf}   Figure S8
 
 usage: gsea.py --bams feather_bams.tsv --genes Galgal6_refseq.csv --gmt GOBP_chicken.gmt \
                --fpkm GSE146956_expression_all_genes.fpkm.txt
@@ -71,13 +73,13 @@ def midpoint(read, merged_groups):
 
 
 def count_bam(bam_path, win):
-    """Fragment midpoints per promoter window for one BAM."""
-    counts = np.zeros(len(win), dtype=np.int64)
+    """Fragment midpoints per promoter window for one BAM, and in the whole genome."""
+    counts, total = np.zeros(len(win), dtype=np.int64), 0
+    windows = dict(list(win.groupby("chrom")))
     with pysam.AlignmentFile(bam_path, threads=2) as bam:
         merged = {rg["ID"] for rg in bam.header.to_dict()["RG"] if rg["ID"].endswith("_merged")}
-        for chrom, w in win.groupby("chrom"):
-            if chrom not in bam.references:
-                continue
+        for chrom in bam.references:
+            w = windows.get(chrom, win.iloc[:0])
             starts, ends, idx = w["start"].to_numpy(), w["end"].to_numpy(), w.index.to_numpy()
             for read in bam.fetch(chrom):
                 if (read.is_secondary or read.is_supplementary or read.is_duplicate
@@ -85,10 +87,11 @@ def count_bam(bam_path, win):
                     continue
                 mid = midpoint(read, merged)
                 if mid is not None:
+                    total += 1
                     # fixed-width, start-sorted windows: both edges are a bisect
                     counts[idx[np.searchsorted(ends, mid, "right"):
                                np.searchsorted(starts, mid, "right")]] += 1
-    return counts
+    return counts, total
 
 
 def rank_genes(values, genes):
@@ -249,7 +252,7 @@ def plot_dots(tables, out, top_n=10):
 
 
 def plot_nes_correlation(tables, out):
-    """Figure S3: NES of every shared term, one panel per pair of profiles."""
+    """Figure S5: NES of every shared term, one panel per pair of profiles."""
     pairs = [("down", "flight"), ("down", "fpkm"), ("flight", "fpkm")]
     nes = {n: t.set_index("go_id")["NES"] for n, t in tables.items()}
     fig, axes = plt.subplots(1, 3, figsize=(13.8, 4.6), layout="constrained")
@@ -271,7 +274,7 @@ def plot_nes_correlation(tables, out):
 
 
 def plot_venn(tables, out):
-    """Figure S4: three-way overlap of significant terms, up- and downregulated."""
+    """Figure S6: three-way overlap of significant terms, up- and downregulated."""
     centres = ((0.36, 0.42), (0.64, 0.42), (0.50, 0.66))
     colours = ("#4472C4", "#ED7D31", "#4E9A51")
     fig, axes = plt.subplots(1, 2, figsize=(11, 5.6), layout="constrained")
@@ -292,6 +295,48 @@ def plot_venn(tables, out):
                     fontweight="bold", color=col)
         ax.set(xlim=(0, 1), ylim=(0.05, 1.02), aspect="equal", title=f"{label}  (FDR < {FDR})")
         ax.axis("off")
+    save(fig, out)
+
+
+def weighting_scores(counts, totals, category):
+    """Gene scores for Figure S8, {(category, label): score}: libraries pooled, weighted
+    equally (mean of midpoints per million), and pooled with each library left out."""
+    scores = {}
+    for cat in ("down", "flight"):
+        libs = [n for n in counts if category[n] == cat]
+        scores[cat, "All birds,\npooled"] = counts[libs].sum(axis=1)
+        scores[cat, "All birds,\nequal weight"] = (counts[libs] / totals[libs] * 1e6).mean(axis=1)
+        for omit in libs:
+            scores[cat, f"Without\n{omit}"] = counts[libs].drop(columns=omit).sum(axis=1)
+    return scores
+
+
+def plot_weighting(runs, tables, out):
+    """Figure S8: FDR of the Figure 3 terms under each weighting."""
+    flight = tables["flight"].set_index("go_id")
+    ids = ["GO:0006900", "GO:0042026", "GO:0034620", "GO:0000422", "GO:0032509", "GO:1905037",
+           "GO:0002181"]                                  # the seven terms of Figure 3
+    fig, ax = plt.subplots(figsize=(13, 4.8), layout="constrained")
+    ticks = []
+    for i, ((cat, label), tbl) in enumerate(runs.items()):
+        x = i + 0.2 * (cat == "flight")
+        ticks.append((x + 0.48, label))
+        for y, g in enumerate(ids):
+            r = tbl.set_index("go_id").loc[g]
+            on = {"down": "#F4B183", "flight": "#9DC3E6"}[cat]
+            ax.add_patch(plt.Rectangle((x, y), 0.96, 0.94,
+                                       color=on if r.fdr < FDR and r.NES > 0 else "#F1F1F1"))
+            ax.text(x + 0.48, y + 0.47, "<0.001" if r.fdr < 0.001 else f"{r.fdr:.3f}",
+                    ha="center", va="center", fontsize=11)
+    n = len(runs) / 2
+    ax.set(xlim=(0, 2 * n + 0.17), ylim=(len(ids), 0))
+    ax.set_yticks(np.arange(len(ids)) + 0.47, [clean_term(flight.at[g, "term"]).capitalize() for g in ids],
+                  fontsize=11)
+    ax.set_xticks(*zip(*ticks), fontsize=9.5)
+    ax.tick_params(length=0)
+    ax.spines[:].set_visible(False)
+    for x, title in ((n / 2, "Down feathers"), (1.5 * n + 0.2, "Flight feathers")):
+        ax.text(x, -0.12, title, ha="center", va="bottom", fontsize=14)
     save(fig, out)
 
 
@@ -317,9 +362,14 @@ def main():
     sets = merge_sets(read_gmt(args.gmt), set(genes))
 
     with ProcessPoolExecutor(args.threads) as ex:
-        counts = list(ex.map(count_bam, bams["bam"], [win] * len(bams)))
-    rankings = {cat: rank_genes(np.sum([c for c, k in zip(counts, bams["category"]) if k == cat],
-                                       axis=0), genes)
+        counted = list(ex.map(count_bam, bams["bam"], [win] * len(bams)))
+    names = [Path(b).name.split(".")[0].removeprefix("SCS_") for b in bams["bam"]]
+    category = dict(zip(names, bams["category"]))
+    counts = pd.DataFrame({n: c for n, (c, _) in zip(names, counted)}, index=pd.Index(genes, name="gene"))
+    totals = pd.Series({n: t for n, (_, t) in zip(names, counted)})
+    counts.to_csv(out / "promoter_counts.tsv", sep="\t")
+    scores = weighting_scores(counts, totals, category)
+    rankings = {cat: rank_genes(scores[cat, "All birds,\npooled"].to_numpy(), genes)
                 for cat in ("down", "flight")}
     fpkm = mean_fpkm(args.fpkm, set(genes))
     rankings["fpkm"] = rank_genes(fpkm["fpkm"].to_numpy(), fpkm["gene"].to_numpy())
@@ -336,6 +386,13 @@ def main():
     plot_dots(tables, out / "gsea_dotplot")
     plot_nes_correlation(tables, out / "supp_nes_correlation")
     plot_venn(tables, out / "supp_term_venn")
+
+    with ProcessPoolExecutor(args.threads) as ex:
+        ranks = [rank_genes(s.to_numpy(), genes) for s in scores.values()]
+        runs = dict(zip(scores, ex.map(run_gsea, ranks, [sets] * len(ranks))))
+    pd.concat([t.assign(category=c, ranking=r.replace("\n", " ")) for (c, r), t in runs.items()]
+              ).to_csv(out / "gsea_weighting.tsv", sep="\t", index=False, float_format="%.4g")
+    plot_weighting(runs, tables, out / "supp_gsea_weighting")
 
 
 if __name__ == "__main__":

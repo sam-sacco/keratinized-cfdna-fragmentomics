@@ -98,15 +98,15 @@ def promoter_ratios(fragkon, bins):
     return ratios
 
 
-def tss_depth(bam_path, genes):
-    """Strand-oriented per-base depth around each gene's TSS (genes x 2*HALF)."""
-    out = np.full((len(genes), 2 * HALF), np.nan)
+def tss_depth(bam_path, genes, half=HALF):
+    """Strand-oriented per-base depth around each gene's TSS (genes x 2*half)."""
+    out = np.full((len(genes), 2 * half), np.nan)
     with pysam.AlignmentFile(bam_path) as bam:
         size = dict(zip(bam.references, bam.lengths))
         for i, (chrom, strand, tss) in enumerate(zip(genes["chrom"], genes["strand"], genes["tss"])):
             ref = chrom if chrom in size else "chr" + chrom
-            if ref in size and tss - HALF >= 0 and tss + HALF <= size[ref]:
-                d = np.sum(bam.count_coverage(ref, tss - HALF, tss + HALF), axis=0)
+            if ref in size and tss - half >= 0 and tss + half <= size[ref]:
+                d = np.sum(bam.count_coverage(ref, tss - half, tss + half), axis=0)
                 out[i] = d[::-1] if strand == "-" else d
     return out
 
