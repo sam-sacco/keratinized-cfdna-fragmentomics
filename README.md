@@ -5,7 +5,7 @@ Fragmentation in Feathers and Snakeskin*. Bams: SRA BioProject PRJNA1482836.
 
 Every script starts from duplicate-removed BAM files (reads adapter-trimmed and merged
 with SeqPrep2, aligned with `bwa aln`, duplicates removed with Picard MarkDuplicates; see
-the STAR Methods). Sample sheets list BAM file names only; edit them to point at your
+Methods). Sample sheets list BAM file names only; edit them to point at your
 copies.
 
 | Folder | Makes |
